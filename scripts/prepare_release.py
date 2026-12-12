@@ -11,7 +11,9 @@ import zipfile
 from pathlib import Path
 
 NUMBER = r'(?:0|[1-9][0-9]*)'
-TAG = re.compile(rf'v({NUMBER})\.({NUMBER})\.({NUMBER})-upstream\.({NUMBER})\.({NUMBER})\.({NUMBER})\Z')
+# 版本为「上游版本-定制编号」，定制编号全局递增；旧格式「修改版本-upstream.上游版本」只用于比较已发布版本。
+TAG = re.compile(rf'v({NUMBER})\.({NUMBER})\.({NUMBER})-([1-9][0-9]*)\Z')
+LEGACY_TAG = re.compile(rf'v({NUMBER})\.({NUMBER})\.({NUMBER})-upstream\.({NUMBER})\.({NUMBER})\.({NUMBER})\Z')
 PLATFORMS = ('darwin_amd64', 'darwin_arm64', 'linux_amd64', 'linux_arm64', 'windows_amd64')
 PRICING = 'backend/resources/model-pricing/model_prices_and_context_window.json'
 COMMON = {'LICENSE', 'README.md', 'deploy/docker-entrypoint.sh', PRICING}
@@ -19,8 +21,15 @@ COMMON = {'LICENSE', 'README.md', 'deploy/docker-entrypoint.sh', PRICING}
 def version(tag):
     match = TAG.fullmatch(tag)
     if not match:
-        raise ValueError('Invalid combined release tag')
+        raise ValueError('Invalid release tag')
     return tuple(map(int, match.groups()))
+
+def order_key(tag):
+    # 新格式发布一律晚于旧格式发布；无法识别的标签返回 None。
+    if TAG.fullmatch(tag):
+        return (1, version(tag))
+    match = LEGACY_TAG.fullmatch(tag)
+    return (0, tuple(map(int, match.groups()))) if match else None
 
 def archive_names(tag):
     version(tag)
@@ -94,9 +103,9 @@ def main():
     current = version(args.tag)
     if args.command == 'latest':
         releases = json.loads((args.directory / 'published.json').read_text())
-        versions = [version(r['tag_name']) for r in releases if not r['draft'] and
-                    not r['prerelease'] and TAG.fullmatch(r['tag_name'])]
-        print(str(not versions or current > max(versions)).lower())
+        versions = [order_key(r['tag_name']) for r in releases if not r['draft'] and
+                    not r['prerelease'] and order_key(r['tag_name'])]
+        print(str(not versions or (1, current) > max(versions)).lower())
     elif args.command == 'prepare':
         prepare(args.directory, args.tag, args.output)
     else:
